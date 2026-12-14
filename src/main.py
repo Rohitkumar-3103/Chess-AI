@@ -279,11 +279,15 @@ class Main:
                             if not game.ai_mode:
                                 game.ai_mode = True
                                 game.auto_mode = False
+                                game.flipped = (game.ai_player == 'white')
                             elif game.ai_mode and not game.auto_mode:
                                 game.auto_mode = True
+                                game.flipped = False
                             else:
                                 game.ai_mode = False
                                 game.auto_mode = False
+                                if game.auto_flip_pvp:
+                                    game.flipped = (game.next_player == 'black')
                         elif btn_action == 'theme':
                             game.change_theme()
                         elif btn_action == 'reticle':
@@ -299,8 +303,8 @@ class Main:
                     if not game.game_over:
                         dragger.update_mouse(event.pos)
 
-                        clicked_row = dragger.mouseY // SQSIZE
-                        clicked_col = dragger.mouseX // SQSIZE
+                        clicked_row = game.board_row(dragger.mouseY // SQSIZE)
+                        clicked_col = game.board_col(dragger.mouseX // SQSIZE)
 
                         if Square.in_range(clicked_row, clicked_col):
                             # Check click-to-move destination if piece already selected
@@ -330,7 +334,7 @@ class Main:
                                     piece = board.squares[clicked_row][clicked_col].piece
                                     board.calc_moves(piece, clicked_row, clicked_col, bool=True)
                                     game.select(piece, clicked_row, clicked_col)
-                                    dragger.save_initial(event.pos)
+                                    dragger.save_initial(event.pos, flipped=game.flipped)
                                     dragger.drag_piece(piece)
                                     continue
                                 else:
@@ -343,7 +347,7 @@ class Main:
                                 if piece.color == game.next_player:
                                     board.calc_moves(piece, clicked_row, clicked_col, bool=True)
                                     game.select(piece, clicked_row, clicked_col)
-                                    dragger.save_initial(event.pos)
+                                    dragger.save_initial(event.pos, flipped=game.flipped)
                                     dragger.drag_piece(piece)
                 
                 # Mouse Motion
@@ -358,8 +362,8 @@ class Main:
                     if dragger.dragging:
                         dragger.update_mouse(event.pos)
 
-                        released_row = dragger.mouseY // SQSIZE
-                        released_col = dragger.mouseX // SQSIZE
+                        released_row = game.board_row(dragger.mouseY // SQSIZE)
+                        released_col = game.board_col(dragger.mouseX // SQSIZE)
 
                         if Square.in_range(released_row, released_col):
                             # If released on same square, leave piece selected (for click-to-move)
@@ -422,11 +426,18 @@ class Main:
                         if not game.ai_mode:
                             game.ai_mode = True
                             game.auto_mode = False
+                            game.flipped = (game.ai_player == 'white')
                         elif game.ai_mode and not game.auto_mode:
                             game.auto_mode = True
+                            game.flipped = False
                         else:
                             game.ai_mode = False
                             game.auto_mode = False
+                            if game.auto_flip_pvp:
+                                game.flipped = (game.next_player == 'black')
+
+                    elif event.key == pygame.K_f:
+                        game.flip_board()
 
                     elif event.key == pygame.K_1:
                         game.ai_difficulty = 1

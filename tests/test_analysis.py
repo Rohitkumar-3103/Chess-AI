@@ -70,3 +70,55 @@ class TestEvalBarAndHintUI:
         # Mate evaluation rendering
         game.eval_mate = -2
         game.show_eval_bar(screen)
+
+    def test_pvp_auto_flips_between_white_and_black_and_manual_flip(self):
+        from move import Move
+        from square import Square
+
+        pygame.init()
+        screen = pygame.Surface((TOTAL_WIDTH, TOTAL_HEIGHT))
+        game = Game()
+        game.ai_mode = False  # Player vs Player
+        assert game.flipped is False
+
+        # White moves e2-e4 -> Black's turn -> board flips to Black at bottom
+        p_e2 = game.board.squares[6][4].piece
+        game.board.calc_moves(p_e2, 6, 4, bool=True)
+        game.save_undo_state()
+        game.board.move(p_e2, Move(Square(6, 4), Square(4, 4)), testing=True)
+        game.next_turn()
+        assert game.next_player == "black"
+        assert game.flipped is True
+        assert game.board_row(game.display_row(6)) == 6
+        assert game.board_col(game.display_col(4)) == 4
+
+        # Render flipped board & hint cleanly
+        game.hint_move = chess.Move.from_uci("e7e5")
+        game.show_bg(screen)
+        game.show_pieces(screen)
+        game.show_hint(screen)
+
+        # Undo -> back to White's turn -> board flips back to White at bottom
+        assert game.undo_move() is True
+        assert game.next_player == "white"
+        assert game.flipped is False
+
+        # Manual flip toggle
+        game.flip_board()
+        assert game.flipped is True
+        game.flip_board()
+        assert game.flipped is False
+
+    def test_dragger_save_initial_respects_flipped_board(self):
+        from const import SQSIZE
+        from dragger import Dragger
+
+        dragger = Dragger()
+        # Top-left display square (0, 0) corresponds to board (7, 7) when flipped
+        dragger.save_initial((SQSIZE // 2, SQSIZE // 2), flipped=True)
+        assert dragger.initial_row == 7
+        assert dragger.initial_col == 7
+
+        dragger.save_initial((SQSIZE // 2, SQSIZE // 2), flipped=False)
+        assert dragger.initial_row == 0
+        assert dragger.initial_col == 0

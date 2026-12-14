@@ -68,6 +68,8 @@ class Game:
         self.eval_mate = None
         self.hint_move = None
         self.ai_thinking = False
+        self.flipped = False
+        self.auto_flip_pvp = True
         self.ai_mode = True
         self.auto_mode = False
         self.ai_player = 'black'
@@ -143,8 +145,10 @@ class Game:
             
         if chosen_color.lower() == "white":
             self.ai_player = "black"
+            self.flipped = False
         else:
             self.ai_player = "white"
+            self.flipped = True
             
         t_ctrl = config.get("time_control", "10 min Rapid")
         self.time_control_name = t_ctrl
@@ -323,6 +327,8 @@ class Game:
         self.draw_reason = None
         self.timeout_winner = None
         self.hint_move = None
+        if not self.ai_mode and self.auto_flip_pvp:
+            self.flipped = (self.next_player == 'black')
         self.deselect()
         self.update_game_state()
         return True
@@ -381,15 +387,30 @@ class Game:
         e_surf = self.font_badge.render(label, True, txt_col)
         surface.blit(e_surf, e_surf.get_rect(center=(WIDTH + EVAL_BAR_WIDTH // 2, txt_y)))
 
+    def display_row(self, row):
+        return 7 - row if self.flipped else row
+
+    def display_col(self, col):
+        return 7 - col if self.flipped else col
+
+    def board_row(self, disp_row):
+        return 7 - disp_row if self.flipped else disp_row
+
+    def board_col(self, disp_col):
+        return 7 - disp_col if self.flipped else disp_col
+
+    def flip_board(self):
+        self.flipped = not self.flipped
+
     def show_hint(self, surface):
         """Draw a translucent arrow for the suggested best move (Hint)."""
         if self.hint_move is None or self.game_over:
             return
 
-        r1 = 7 - (self.hint_move.from_square // 8)
-        c1 = self.hint_move.from_square % 8
-        r2 = 7 - (self.hint_move.to_square // 8)
-        c2 = self.hint_move.to_square % 8
+        r1 = self.display_row(7 - (self.hint_move.from_square // 8))
+        c1 = self.display_col(self.hint_move.from_square % 8)
+        r2 = self.display_row(7 - (self.hint_move.to_square // 8))
+        c2 = self.display_col(self.hint_move.to_square % 8)
 
         x1 = c1 * SQSIZE + SQSIZE // 2
         y1 = r1 * SQSIZE + SQSIZE // 2
@@ -420,26 +441,28 @@ class Game:
     def show_bg(self, surface):
         theme = self.config.theme
         
-        for row in range(ROWS):
-            for col in range(COLS):
+        for dr in range(ROWS):
+            for dc in range(COLS):
+                row = self.board_row(dr)
+                col = self.board_col(dc)
                 # Square background color
                 is_light = (row + col) % 2 == 0
                 color = theme.bg.light if is_light else theme.bg.dark
-                rect = (col * SQSIZE, row * SQSIZE, SQSIZE, SQSIZE)
+                rect = (dc * SQSIZE, dr * SQSIZE, SQSIZE, SQSIZE)
                 pygame.draw.rect(surface, color, rect)
 
-                # Row coordinates (Ranks 8 to 1 on col 0)
-                if col == 0:
+                # Row coordinates (on leftmost display column)
+                if dc == 0:
                     text_color = theme.bg.dark if is_light else theme.bg.light
                     lbl = self.font_coords.render(str(ROWS - row), True, text_color)
-                    surface.blit(lbl, (col * SQSIZE + 5, row * SQSIZE + 4))
+                    surface.blit(lbl, (dc * SQSIZE + 5, dr * SQSIZE + 4))
 
-                # Col coordinates (Files a to h on row 7)
-                if row == 7:
+                # Col coordinates (on bottommost display row)
+                if dr == 7:
                     text_color = theme.bg.dark if is_light else theme.bg.light
                     lbl = self.font_coords.render(Square.get_alphacol(col), True, text_color)
-                    pos_x = col * SQSIZE + SQSIZE - lbl.get_width() - 5
-                    pos_y = row * SQSIZE + SQSIZE - lbl.get_height() - 4
+                    pos_x = dc * SQSIZE + SQSIZE - lbl.get_width() - 5
+                    pos_y = dr * SQSIZE + SQSIZE - lbl.get_height() - 4
                     surface.blit(lbl, (pos_x, pos_y))
 
     def show_last_move(self, surface):
@@ -453,7 +476,7 @@ class Game:
                 base_color = theme.trace.light if (pos.row + pos.col) % 2 == 0 else theme.trace.dark
                 r, g, b = base_color if isinstance(base_color, tuple) else pygame.Color(base_color)[:3]
                 hl_surf.fill((r, g, b, 125))
-                surface.blit(hl_surf, (pos.col * SQSIZE, pos.row * SQSIZE))
+                surface.blit(hl_surf, (self.display_col(pos.col) * SQSIZE, self.display_row(pos.row) * SQSIZE))
 
     def show_check(self, surface):
         """Draws a crimson radial alert around the king when in check."""
@@ -467,7 +490,7 @@ class Game:
                             center = (SQSIZE // 2, SQSIZE // 2)
                             for rad, alpha in [(42, 35), (34, 65), (26, 110), (18, 170)]:
                                 pygame.draw.circle(check_surf, (225, 45, 45, alpha), center, rad)
-                            surface.blit(check_surf, (c * SQSIZE, r * SQSIZE))
+                            surface.blit(check_surf, (self.display_col(c) * SQSIZE, self.display_row(r) * SQSIZE))
                             return
 
     def show_moves(self, surface):
@@ -488,14 +511,16 @@ class Game:
             ret_col = self.config.reticle_color
 
             # 1. Soft atmospheric glow behind the selected square
+            d_sel_col = self.display_col(sel_col)
+            d_sel_row = self.display_row(sel_row)
             bg_surf = pygame.Surface((SQSIZE, SQSIZE), pygame.SRCALPHA)
             bg_surf.fill((*ret_col, 28))
-            surface.blit(bg_surf, (sel_col * SQSIZE, sel_row * SQSIZE))
+            surface.blit(bg_surf, (d_sel_col * SQSIZE, d_sel_row * SQSIZE))
 
             # 2. Modern Rounded Corner Viewfinder Reticle Brackets (Blue/Green/White/Red)
             ret_surf = self.reticle_surfaces.get(self.config.reticle_color_name)
             if ret_surf:
-                surface.blit(ret_surf, (sel_col * SQSIZE, sel_row * SQSIZE))
+                surface.blit(ret_surf, (d_sel_col * SQSIZE, d_sel_row * SQSIZE))
 
             # 3. Valid move targets
             dot_surf = pygame.Surface((SQSIZE, SQSIZE), pygame.SRCALPHA)
@@ -520,7 +545,7 @@ class Game:
                     pygame.draw.circle(dot_surf, (*ret_col, 160), center, 14)
                     pygame.draw.circle(dot_surf, (255, 255, 255, 200), center, 6)
 
-                surface.blit(dot_surf, (fc * SQSIZE, fr * SQSIZE))
+                surface.blit(dot_surf, (self.display_col(fc) * SQSIZE, self.display_row(fr) * SQSIZE))
 
     def show_hover(self, surface):
         if self.hovered_sqr and not self.dragger.dragging:
@@ -530,7 +555,7 @@ class Game:
 
             hover_ret = self.reticle_hover_surfaces.get(self.config.reticle_color_name)
             if hover_ret:
-                surface.blit(hover_ret, (self.hovered_sqr.col * SQSIZE, self.hovered_sqr.row * SQSIZE))
+                surface.blit(hover_ret, (self.display_col(self.hovered_sqr.col) * SQSIZE, self.display_row(self.hovered_sqr.row) * SQSIZE))
 
     def show_pieces(self, surface):
         for row in range(ROWS):
@@ -548,7 +573,7 @@ class Game:
                                 self.image_cache[tex_path] = pygame.image.load(tex_path)
                         
                         img = self.image_cache[tex_path]
-                        img_center = (col * SQSIZE + SQSIZE // 2, row * SQSIZE + SQSIZE // 2)
+                        img_center = (self.display_col(col) * SQSIZE + SQSIZE // 2, self.display_row(row) * SQSIZE + SQSIZE // 2)
                         piece.texture_rect = img.get_rect(center=img_center)
                         surface.blit(img, piece.texture_rect)
 
@@ -919,8 +944,8 @@ class Game:
         elif pos[0] >= WIDTH:
             self.set_hover(-1, -1)
         else:
-            motion_row = pos[1] // SQSIZE
-            motion_col = pos[0] // SQSIZE
+            motion_row = self.board_row(pos[1] // SQSIZE)
+            motion_col = self.board_col(pos[0] // SQSIZE)
             self.set_hover(motion_row, motion_col)
 
         if is_hand:
@@ -958,6 +983,8 @@ class Game:
         self.next_player = 'white' if self.next_player == 'black' else 'black'
         self.last_tick = time.time()
         self.hint_move = None
+        if not self.ai_mode and self.auto_flip_pvp:
+            self.flipped = (self.next_player == 'black')
         self._record_current_position()
         self.update_game_state()
 

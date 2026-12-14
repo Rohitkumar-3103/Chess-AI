@@ -35,9 +35,11 @@ class Dragger:
     def update_mouse(self, pos):
         self.mouseX, self.mouseY = pos   # (xcor, ycor)
 
-    def save_initial(self, pos):
-        self.initial_row = pos[1] // SQSIZE
-        self.initial_col = pos[0] // SQSIZE
+    def save_initial(self, pos, flipped=False):
+        row = pos[1] // SQSIZE
+        col = pos[0] // SQSIZE
+        self.initial_row = 7 - row if flipped else row
+        self.initial_col = 7 - col if flipped else col
 
     def drag_piece(self, piece):
         self.piece = piece
