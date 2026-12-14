@@ -161,6 +161,44 @@ class StockfishManager:
                 self._force_cleanup_unlocked()
                 return None
 
+    def analyze_position(
+        self,
+        board: chess.Board,
+        time_limit: float = 0.15,
+    ) -> Optional[dict]:
+        """Analyze a position at full strength and return White-relative score + PV."""
+        with self._lock:
+            if not self.is_running():
+                if not self.start():
+                    return None
+
+            try:
+                if self._configured_elo is not None and self._configured_elo is not _UNSET:
+                    self._engine.configure({"UCI_LimitStrength": False})
+                    self._configured_elo = None
+
+                info = self._engine.analyse(
+                    board, chess.engine.Limit(time=max(0.02, time_limit))
+                )
+                score = info["score"].white()
+                mate = score.mate() if score.is_mate() else None
+                if mate is not None:
+                    score_cp = 100000.0 if mate > 0 else -100000.0
+                else:
+                    score_cp = float(score.score(mate_score=100000))
+                pv = list(info.get("pv") or [])
+                return {
+                    "score_cp": score_cp,
+                    "mate": mate,
+                    "best_move": pv[0] if pv else None,
+                    "pv": pv,
+                    "source": "stockfish",
+                }
+            except Exception as e:
+                print(f"Stockfish analysis error: {e}")
+                self._force_cleanup_unlocked()
+                return None
+
 
 _shared_manager_lock = threading.Lock()
 _shared_manager: Optional[StockfishManager] = None

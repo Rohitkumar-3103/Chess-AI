@@ -1,5 +1,6 @@
 import pygame
 import os
+import math
 import time
 
 from const import *
@@ -63,6 +64,10 @@ class Game:
         self.position_history = []
         self.position_counts = {}
         self.undo_stack = []
+        self.eval_cp = 0.0
+        self.eval_mate = None
+        self.hint_move = None
+        self.ai_thinking = False
         self.ai_mode = True
         self.auto_mode = False
         self.ai_player = 'black'
@@ -317,6 +322,7 @@ class Game:
         self.draw = False
         self.draw_reason = None
         self.timeout_winner = None
+        self.hint_move = None
         self.deselect()
         self.update_game_state()
         return True
@@ -341,6 +347,75 @@ class Game:
     # -------------------------------------------------------------
     # RENDERING METHODS
     # -------------------------------------------------------------
+
+    def show_eval_bar(self, surface):
+        """Render a live White/Black evaluation bar on the right edge of the board."""
+        bar_rect = pygame.Rect(WIDTH, 0, EVAL_BAR_WIDTH, HEIGHT)
+        pygame.draw.rect(surface, (30, 29, 26), bar_rect)
+
+        if self.eval_mate is not None:
+            white_frac = 1.0 if self.eval_mate > 0 else 0.0
+            label = f"M{abs(self.eval_mate)}"
+        else:
+            # Smooth sigmoid mapping: +/- 400 cp spans most of the bar
+            white_frac = 0.5 + 0.48 * math.tanh(self.eval_cp / 400.0)
+            pawns = self.eval_cp / 100.0
+            label = f"{pawns:+.1f}" if abs(pawns) >= 0.05 else "0.0"
+
+        white_h = int(HEIGHT * max(0.0, min(1.0, white_frac)))
+        black_h = HEIGHT - white_h
+
+        if black_h > 0:
+            pygame.draw.rect(surface, (42, 40, 36), (WIDTH, 0, EVAL_BAR_WIDTH, black_h))
+        if white_h > 0:
+            pygame.draw.rect(surface, (238, 236, 228), (WIDTH, black_h, EVAL_BAR_WIDTH, white_h))
+
+        # Midpoint tick & divider border
+        pygame.draw.line(surface, (85, 80, 72), (WIDTH, HEIGHT // 2), (TOTAL_WIDTH, HEIGHT // 2), 1)
+        pygame.draw.line(surface, (45, 42, 36), (WIDTH, 0), (WIDTH, HEIGHT), 1)
+
+        # Evaluation text at top (Black winning) or bottom (White winning)
+        white_ahead = (self.eval_mate > 0) if self.eval_mate is not None else (self.eval_cp >= 0)
+        txt_col = (35, 34, 30) if white_ahead else (235, 233, 226)
+        txt_y = HEIGHT - 12 if white_ahead else 12
+        e_surf = self.font_badge.render(label, True, txt_col)
+        surface.blit(e_surf, e_surf.get_rect(center=(WIDTH + EVAL_BAR_WIDTH // 2, txt_y)))
+
+    def show_hint(self, surface):
+        """Draw a translucent arrow for the suggested best move (Hint)."""
+        if self.hint_move is None or self.game_over:
+            return
+
+        r1 = 7 - (self.hint_move.from_square // 8)
+        c1 = self.hint_move.from_square % 8
+        r2 = 7 - (self.hint_move.to_square // 8)
+        c2 = self.hint_move.to_square % 8
+
+        x1 = c1 * SQSIZE + SQSIZE // 2
+        y1 = r1 * SQSIZE + SQSIZE // 2
+        x2 = c2 * SQSIZE + SQSIZE // 2
+        y2 = r2 * SQSIZE + SQSIZE // 2
+
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        dx, dy = x2 - x1, y2 - y1
+        dist = math.hypot(dx, dy)
+        if dist < 1:
+            return
+        ux, uy = dx / dist, dy / dist
+        px, py = -uy, ux
+
+        head_len = 20
+        head_w = 13
+        shaft_end_x = x2 - ux * head_len
+        shaft_end_y = y2 - uy * head_len
+
+        color = (70, 200, 255, 185)
+        pygame.draw.line(overlay, color, (x1, y1), (shaft_end_x, shaft_end_y), 9)
+        tip = (x2, y2)
+        left = (shaft_end_x + px * head_w, shaft_end_y + py * head_w)
+        right = (shaft_end_x - px * head_w, shaft_end_y - py * head_w)
+        pygame.draw.polygon(overlay, color, [tip, left, right])
+        surface.blit(overlay, (0, 0))
 
     def show_bg(self, surface):
         theme = self.config.theme
@@ -508,12 +583,12 @@ class Game:
 
     def show_status_bar(self, surface):
         """Renders the modernized glassmorphic game control center & dashboard."""
-        bar_rect = pygame.Rect(0, HEIGHT, WIDTH, BAR_HEIGHT)
+        bar_rect = pygame.Rect(0, HEIGHT, TOTAL_WIDTH, BAR_HEIGHT)
         pygame.draw.rect(surface, (24, 23, 20), bar_rect)
-        pygame.draw.line(surface, (45, 42, 36), (0, HEIGHT), (WIDTH, HEIGHT), 2)
+        pygame.draw.line(surface, (45, 42, 36), (0, HEIGHT), (TOTAL_WIDTH, HEIGHT), 2)
         
         # Subtle glass rim highlight
-        rim_surf = pygame.Surface((WIDTH, 1), pygame.SRCALPHA)
+        rim_surf = pygame.Surface((TOTAL_WIDTH, 1), pygame.SRCALPHA)
         rim_surf.fill((255, 255, 255, 20))
         surface.blit(rim_surf, (0, HEIGHT + 2))
 
@@ -530,7 +605,7 @@ class Game:
 
         # Turn state pill
         curr_x = 37 + turn_surf.get_width() + 8
-        is_ai_thinking = self.ai_mode and (self.auto_mode or self.next_player == self.ai_player) and not self.game_over
+        is_ai_thinking = self.ai_thinking or (self.ai_mode and (self.auto_mode or self.next_player == self.ai_player) and not self.game_over)
         
         if self.game_over:
             curr_x = self.draw_pill(surface, "Finished", curr_x, r1_y, (45, 43, 38), (68, 64, 56), (180, 178, 172))
@@ -557,7 +632,7 @@ class Game:
             self.claim_draw_rect = None
 
         # 2. Right: Digital Clocks
-        clock_rx = WIDTH - 12
+        clock_rx = TOTAL_WIDTH - 12
         if self.white_time is not None:
             # Black Clock
             b_active = (self.next_player == 'black' and not self.game_over)
@@ -704,7 +779,7 @@ class Game:
             return
 
         # Modal backdrop
-        backdrop = pygame.Surface((WIDTH, HEIGHT + BAR_HEIGHT), pygame.SRCALPHA)
+        backdrop = pygame.Surface((TOTAL_WIDTH, TOTAL_HEIGHT), pygame.SRCALPHA)
         backdrop.fill((0, 0, 0, 140))
         surface.blit(backdrop, (0, 0))
 
@@ -841,6 +916,8 @@ class Game:
                (self.modal_menu_rect and self.modal_menu_rect.collidepoint(pos)) or \
                (self.modal_close_rect and self.modal_close_rect.collidepoint(pos)):
                 is_hand = True
+        elif pos[0] >= WIDTH:
+            self.set_hover(-1, -1)
         else:
             motion_row = pos[1] // SQSIZE
             motion_col = pos[0] // SQSIZE
@@ -880,6 +957,7 @@ class Game:
 
         self.next_player = 'white' if self.next_player == 'black' else 'black'
         self.last_tick = time.time()
+        self.hint_move = None
         self._record_current_position()
         self.update_game_state()
 

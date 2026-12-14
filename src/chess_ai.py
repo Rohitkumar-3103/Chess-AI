@@ -7,6 +7,12 @@ from theme import Theme
 from stockfish_manager import StockfishManager, get_shared_stockfish_manager
 
 
+_TT_EXACT = 0
+_TT_LOWER = 1
+_TT_UPPER = 2
+_TT_MAX_ENTRIES = 100_000
+
+
 class _SearchTimeout(Exception):
     """Internal exception raised when iterative deepening exceeds its deadline."""
     pass
@@ -32,6 +38,7 @@ class ChessAI:
         self.engine_manager = engine_manager or get_shared_stockfish_manager()
         self.last_nodes_searched = 0
         self.last_search_depth = 0
+        self._tt = {}
         self.piece_values = {
             chess.PAWN: 1,
             chess.KNIGHT: 3,
@@ -220,6 +227,96 @@ class ChessAI:
         """Order moves to improve alpha-beta pruning efficiency."""
         return sorted(moves, key=lambda m: self._score_move(board, m, pv_move), reverse=True)
 
+    def analyze_position(self, board: chess.Board, time_limit: float = 0.15) -> dict:
+        """Analyze a position using Stockfish when available, falling back to Minimax."""
+        sf_analysis = self.engine_manager.analyze_position(board, time_limit=time_limit)
+        if sf_analysis is not None:
+            return sf_analysis
+
+        if board.is_checkmate():
+            score_cp = -100000.0 if board.turn == chess.WHITE else 100000.0
+            return {"score_cp": score_cp, "mate": 0, "best_move": None, "pv": [], "source": "minimax"}
+
+        if board.is_game_over():
+            return {"score_cp": 0.0, "mate": None, "best_move": None, "pv": [], "source": "minimax"}
+
+        best_move = self.get_best_move(board, time_limit=min(time_limit, 0.25))
+        score_cp = self.evaluate_board(board) * 100.0
+        return {
+            "score_cp": score_cp,
+            "mate": None,
+            "best_move": best_move,
+            "pv": [best_move] if best_move else [],
+            "source": "minimax",
+        }
+
+    def quiescence(
+        self,
+        board: chess.Board,
+        alpha: float,
+        beta: float,
+        maximizing_player: bool,
+        deadline: Optional[float] = None,
+        q_depth: int = 4,
+    ) -> float:
+        """Extend search through captures at horizon to avoid tactical blunders."""
+        if deadline is not None and time.perf_counter() >= deadline:
+            raise _SearchTimeout()
+
+        self.last_nodes_searched += 1
+
+        if board.is_checkmate():
+            return -100000.0 if board.turn == chess.WHITE else 100000.0
+
+        if (
+            board.is_stalemate()
+            or board.is_insufficient_material()
+            or board.is_seventyfive_moves()
+            or board.is_fivefold_repetition()
+        ):
+            return 0.0
+
+        stand_pat = self.evaluate_board(board)
+        if q_depth <= 0:
+            return stand_pat
+
+        captures = self._order_moves(
+            board, [m for m in board.legal_moves if board.is_capture(m)]
+        )
+
+        if maximizing_player:
+            if stand_pat >= beta:
+                return beta
+            alpha = max(alpha, stand_pat)
+            for move in captures:
+                board.push(move)
+                try:
+                    score = self.quiescence(
+                        board, alpha, beta, False, deadline=deadline, q_depth=q_depth - 1
+                    )
+                finally:
+                    board.pop()
+                if score >= beta:
+                    return beta
+                alpha = max(alpha, score)
+            return alpha
+        else:
+            if stand_pat <= alpha:
+                return alpha
+            beta = min(beta, stand_pat)
+            for move in captures:
+                board.push(move)
+                try:
+                    score = self.quiescence(
+                        board, alpha, beta, True, deadline=deadline, q_depth=q_depth - 1
+                    )
+                finally:
+                    board.pop()
+                if score <= alpha:
+                    return alpha
+                beta = min(beta, score)
+            return beta
+
     def minimax(
         self,
         board: chess.Board,
@@ -230,18 +327,8 @@ class ChessAI:
         deadline: Optional[float] = None,
     ) -> float:
         """
-        Minimax algorithm with alpha-beta pruning and optional search deadline.
-
-        Args:
-            board: Current board state
-            depth: Current search depth
-            alpha: Alpha value for pruning
-            beta: Beta value for pruning
-            maximizing_player: Whether current player is maximizing (White)
-            deadline: Optional perf_counter timestamp after which search aborts
-
-        Returns:
-            White-relative evaluation score for the position
+        Minimax algorithm with alpha-beta pruning, transposition table,
+        quiescence search, and optional search deadline.
         """
         if deadline is not None and time.perf_counter() >= deadline:
             raise _SearchTimeout()
@@ -261,9 +348,29 @@ class ChessAI:
             return 0.0
 
         if depth == 0:
-            return self.evaluate_board(board)
+            return self.quiescence(
+                board, alpha, beta, maximizing_player, deadline=deadline
+            )
 
-        moves = self._order_moves(board, list(board.legal_moves))
+        orig_alpha = alpha
+        orig_beta = beta
+        tt_key = board._transposition_key()
+        tt_entry = self._tt.get(tt_key)
+        tt_move = None
+        if tt_entry is not None:
+            entry_depth, entry_flag, entry_val, tt_move = tt_entry
+            if entry_depth >= depth:
+                if entry_flag == _TT_EXACT:
+                    return entry_val
+                if entry_flag == _TT_LOWER:
+                    alpha = max(alpha, entry_val)
+                elif entry_flag == _TT_UPPER:
+                    beta = min(beta, entry_val)
+                if alpha >= beta:
+                    return entry_val
+
+        moves = self._order_moves(board, list(board.legal_moves), pv_move=tt_move)
+        best_move_local = None
 
         if maximizing_player:
             max_eval = -float('inf')
@@ -275,11 +382,13 @@ class ChessAI:
                     )
                 finally:
                     board.pop()
-                max_eval = max(max_eval, eval_score)
+                if eval_score > max_eval:
+                    max_eval = eval_score
+                    best_move_local = move
                 alpha = max(alpha, eval_score)
                 if beta <= alpha:
                     break
-            return max_eval
+            best_val = max_eval
         else:
             min_eval = float('inf')
             for move in moves:
@@ -290,11 +399,25 @@ class ChessAI:
                     )
                 finally:
                     board.pop()
-                min_eval = min(min_eval, eval_score)
+                if eval_score < min_eval:
+                    min_eval = eval_score
+                    best_move_local = move
                 beta = min(beta, eval_score)
                 if beta <= alpha:
                     break
-            return min_eval
+            best_val = min_eval
+
+        if best_val <= orig_alpha:
+            flag = _TT_UPPER
+        elif best_val >= orig_beta:
+            flag = _TT_LOWER
+        else:
+            flag = _TT_EXACT
+        if len(self._tt) >= _TT_MAX_ENTRIES:
+            self._tt.clear()
+        self._tt[tt_key] = (depth, flag, best_val, best_move_local)
+
+        return best_val
 
     def evaluate_board(self, board: chess.Board) -> float:
         """

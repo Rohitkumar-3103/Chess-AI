@@ -1,5 +1,7 @@
 import pygame
 import sys
+import threading
+import time
 
 from const import *
 from game import Game
@@ -13,13 +15,63 @@ class Main:
 
     def __init__(self):
         pygame.init()
-        self.screen = pygame.display.set_mode((WIDTH, TOTAL_HEIGHT))
+        self.screen = pygame.display.set_mode((TOTAL_WIDTH, TOTAL_HEIGHT))
         pygame.display.set_caption('Chess AI')
         self.game = Game()
         self.ai = ChessAI(difficulty=self.game.ai_difficulty)
+        self._ai_lock = threading.Lock()
+        self._ai_result = None
+        self._analysis_gen = 0
         self.open_menu(is_initial=True)
         if self.game.ai_difficulty >= 4:
             self.ai.engine_manager.start()
+        self._trigger_analysis()
+
+    def _reset_async_state(self):
+        with self._ai_lock:
+            self._ai_result = None
+            self._analysis_gen += 1
+        self.game.ai_thinking = False
+
+    def _trigger_analysis(self, show_hint=False):
+        if self.game.game_over:
+            return
+        chess_board = self.game.to_chess_board()
+        fen_snapshot = chess_board.fen()
+        with self._ai_lock:
+            self._analysis_gen += 1
+            gen = self._analysis_gen
+
+        def _worker():
+            result = self.ai.analyze_position(chess_board, time_limit=0.15)
+            with self._ai_lock:
+                if gen != self._analysis_gen:
+                    return
+            if self.game.to_chess_board().fen() != fen_snapshot:
+                return
+            self.game.eval_cp = result.get("score_cp", 0.0)
+            self.game.eval_mate = result.get("mate")
+            if show_hint:
+                self.game.hint_move = result.get("best_move")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _trigger_ai_move(self):
+        chess_board = self.game.to_chess_board()
+        fen_snapshot = chess_board.fen()
+        difficulty = self.game.ai_difficulty
+        auto_delay = 0.2 if self.game.auto_mode else 0.0
+        self.game.ai_thinking = True
+
+        def _worker():
+            if auto_delay > 0:
+                time.sleep(auto_delay)
+            self.ai.set_difficulty(difficulty)
+            best_move = self.ai.get_best_move(chess_board, time_limit=0.5)
+            with self._ai_lock:
+                self._ai_result = (fen_snapshot, best_move)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def open_menu(self, is_initial=False):
         # Render board visuals under the modal backdrop
@@ -31,11 +83,13 @@ class Main:
         self.game.show_status_bar(self.screen)
         bg_snapshot = self.screen.copy()
 
-        menu = StartMenu(self.screen, WIDTH, TOTAL_HEIGHT, bg_surface=bg_snapshot, can_dismiss=not is_initial)
+        menu = StartMenu(self.screen, TOTAL_WIDTH, TOTAL_HEIGHT, bg_surface=bg_snapshot, can_dismiss=not is_initial)
         config = menu.run()
         if config is not None:
+            self._reset_async_state()
             self.game.reset()
             self.game.setup(config)
+            self._trigger_analysis()
 
     def show_promotion_dialog(self, color):
         dialog_width = 390
@@ -138,44 +192,47 @@ class Main:
             game.show_check(screen)
             game.show_moves(screen)
             game.show_pieces(screen)
+            game.show_hint(screen)
             game.show_hover(screen)
+            game.show_eval_bar(screen)
             game.show_status_bar(screen)
             game.show_game_over_banner(screen)
 
             if dragger.dragging:
                 dragger.update_blit(screen)
 
-            # AI Move execution
-            if game.ai_mode and (game.auto_mode or game.next_player == game.ai_player) and not game.game_over:
-                pygame.display.update()
-                if game.auto_mode:
-                    pygame.time.wait(200)
-                self.ai.set_difficulty(game.ai_difficulty)
-                chess_board = game.to_chess_board()
-                best_move = self.ai.get_best_move(chess_board, time_limit=0.5)
-                
-                if best_move and not game.game_over:
+            # Apply completed background AI move if ready
+            pending_ai = None
+            with self._ai_lock:
+                if self._ai_result is not None:
+                    pending_ai = self._ai_result
+                    self._ai_result = None
+
+            if pending_ai is not None:
+                fen_snapshot, best_move = pending_ai
+                game.ai_thinking = False
+                if best_move and not game.game_over and game.to_chess_board().fen() == fen_snapshot:
                     initial_row = 7 - (best_move.from_square // 8)
                     initial_col = best_move.from_square % 8
                     final_row = 7 - (best_move.to_square // 8)
                     final_col = best_move.to_square % 8
-                    
+
                     piece = board.squares[initial_row][initial_col].piece
                     if piece:
                         board.calc_moves(piece, initial_row, initial_col, bool=True)
-                        
+
                         ai_move = None
                         for m in piece.moves:
                             if m.initial.row == initial_row and m.initial.col == initial_col and \
                                m.final.row == final_row and m.final.col == final_col:
                                 ai_move = m
                                 break
-                                
+
                         if not ai_move:
                             initial_sq = Square(initial_row, initial_col)
                             final_sq = Square(final_row, final_col)
                             ai_move = Move(initial_sq, final_sq)
-                            
+
                         # Handle AI promotion choice
                         if best_move.promotion:
                             import chess
@@ -187,14 +244,24 @@ class Main:
                                 ai_move.promo_piece = 'bishop'
                             elif best_move.promotion == chess.KNIGHT:
                                 ai_move.promo_piece = 'knight'
-                                
+
                         captured = board.squares[final_row][final_col].has_piece()
                         game.save_undo_state()
                         board.move(piece, ai_move)
                         board.set_true_en_passant(piece)
                         game.play_sound(captured)
-                        
+
                         game.next_turn()
+                        self._trigger_analysis()
+
+            # Launch background AI search when it is AI's turn
+            if (
+                game.ai_mode
+                and (game.auto_mode or game.next_player == game.ai_player)
+                and not game.game_over
+                and not game.ai_thinking
+            ):
+                self._trigger_ai_move()
 
             for event in pygame.event.get():
 
@@ -205,7 +272,9 @@ class Main:
                         if btn_action == 'menu':
                             self.open_menu()
                         elif btn_action in ('reset', 'rematch'):
+                            self._reset_async_state()
                             game.reset()
+                            self._trigger_analysis()
                         elif btn_action == 'mode':
                             if not game.ai_mode:
                                 game.ai_mode = True
@@ -254,6 +323,7 @@ class Main:
                                     game.play_sound(captured)
                                     game.next_turn()
                                     game.deselect()
+                                    self._trigger_analysis()
                                     continue
                                 elif board.squares[clicked_row][clicked_col].has_piece() and board.squares[clicked_row][clicked_col].piece.color == game.next_player:
                                     # Switch selection to another piece of current player
@@ -315,6 +385,7 @@ class Main:
                                 game.play_sound(captured)
                                 game.next_turn()
                                 game.deselect()
+                                self._trigger_analysis()
                             else:
                                 game.deselect()
                     
@@ -332,7 +403,20 @@ class Main:
                         game.change_reticle_color()
 
                     elif event.key == pygame.K_r:
+                        self._reset_async_state()
                         game.reset()
+                        self._trigger_analysis()
+
+                    elif event.key == pygame.K_h:
+                        if game.hint_move is not None:
+                            game.hint_move = None
+                        else:
+                            self._trigger_analysis(show_hint=True)
+
+                    elif event.key == pygame.K_u or (event.key == pygame.K_z and (event.mod & pygame.KMOD_CTRL)):
+                        self._reset_async_state()
+                        if game.undo_move():
+                            self._trigger_analysis()
                         
                     elif event.key == pygame.K_a:
                         if not game.ai_mode:
