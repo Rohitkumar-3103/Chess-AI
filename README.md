@@ -14,7 +14,7 @@ An intelligent, object-oriented Chess application built with **Python**, **Pygam
 ### 🤖 6-Tier Adaptive AI Opponent & Algorithms
 - **Level 1 — Beginner (~400 Elo):** 1-ply side-aware evaluation with a 50% random blunder rate.
 - **Level 2 — Casual (~800 Elo):** 1-ply side-aware greedy evaluation capturing free pieces and avoiding immediate blunders.
-- **Level 3 — Intermediate (~1200 Elo):** Iterative-deepening Minimax with Alpha-Beta pruning, in-search deadline enforcement, MVV-LVA + check + promotion move ordering, and positional evaluation (material, piece-square tables, mobility, king safety, pawn structure).
+- **Level 3 — Intermediate (~1200 Elo):** Iterative-deepening Minimax with Alpha-Beta pruning, **Quiescence Search**, bounded **Transposition Table**, in-search deadline enforcement, MVV-LVA + check + promotion move ordering, and positional evaluation (material, piece-square tables, mobility, king safety, pawn structure).
 - **Level 4 — Advanced (~1600 Elo):** Persistent Stockfish 17 UCI engine constrained to `UCI_Elo = 1600` (Minimax fallback if binary unavailable).
 - **Level 5 — Master (~2200 Elo):** Persistent Stockfish 17 UCI engine constrained to `UCI_Elo = 2200` (Minimax fallback if binary unavailable).
 - **Level 6 — Superhuman GM (3000+ Elo):** Full unconstrained Stockfish 17 analysis via a thread-safe persistent UCI process.
@@ -33,7 +33,8 @@ An intelligent, object-oriented Chess application built with **Python**, **Pygam
 
 ### 🎨 Visual & Audio Experience
 - **Modern Glassmorphic Start Menu:** Sleek dark-mode dialog with translucent board backdrop, tactile 3D cards, AI difficulty badges (LVL 2/4/6), side selectors, customizable time controls, and live selection summary pill.
-- **Interactive In-Game Dashboard & HUD:** Real-time turn pill (`Your Turn`, `Thinking...`, `Finished`), material advantage indicator (`+N`), digital clocks, and a tactile toolbar featuring clickable buttons (`Menu`, `Reset`, `Mode`, `Theme`, `Level`) with custom vector graphics and keyboard shortcut tags.
+- **Interactive In-Game Dashboard & HUD:** Real-time turn pill (`Your Turn`, `Thinking...`, `Finished`), material advantage indicator (`+N`), **Claim Draw** pill when eligible, digital clocks, and a tactile toolbar featuring clickable buttons (`Menu`, `Reset`, `Mode`, `Theme`, `Level`) with custom vector graphics and keyboard shortcut tags.
+- **Live Evaluation Bar & Best-Move Hint:** Vertical White/Black advantage bar (`EVAL_BAR_WIDTH = 28`) powered by Stockfish `analyse()` (with Minimax fallback), plus a toggleable translucent **Hint** arrow (`H`) and non-blocking background AI/analysis threads.
 - **Signature Move Indicators:** Semi-transparent dots for empty destination squares and circular target rings for captures, matching top modern platforms (Chess.com / Lichess).
 - **Subtle Highlights & Check Danger Halo:** Soft translucent warm overlay for previous moves, hover feedback, lifted piece source square tint, and radial crimson danger glow on kings in check.
 - **5 Curated Color Themes:** Dynamic live cycling between **Emerald**, **Walnut**, **Ocean**, **Slate**, and **Charcoal** with live split-color swatches in the toolbar.
@@ -113,7 +114,7 @@ This uses PyInstaller to bundle `assets/` and `src/stockfish.exe` into `dist/Che
 ```bash
 python -m pytest -v
 ```
-Runs the full test suite (`tests/test_chess_ai.py`, `tests/test_chess_rules.py`, `tests/test_stockfish_manager.py`, and `tests/test_draw_rules.py`).
+Runs the full 54-test suite (`tests/test_chess_ai.py`, `tests/test_analysis.py`, `tests/test_chess_rules.py`, `tests/test_stockfish_manager.py`, and `tests/test_draw_rules.py`).
 
 ---
 
@@ -126,6 +127,8 @@ Runs the full test suite (`tests/test_chess_ai.py`, `tests/test_chess_rules.py`,
 | **`R`** | Reset / Restart Game |
 | **`A`** | Toggle Game Mode (Human vs AI → Auto-Play AI vs AI → PvP) |
 | **`M`** | Open Glassmorphic Setup Menu |
+| **`H`** | Toggle Best-Move Hint Arrow |
+| **`U` / `Ctrl+Z`** | Undo Last Move (preserves draw history & re-analyzes) |
 | **`1` – `6`** | Switch AI Difficulty level on the fly |
 | **Left Click** | Select piece (Click-to-Move) / Confirm destination |
 | **Left Click + Drag** | Pick up and move piece (Drag-and-Drop) |
@@ -165,7 +168,7 @@ Chess-AI/
 │   ├── stockfish.exe         # Stockfish 17 AVX2 engine binary
 │   ├── stockfish_manager.py  # Thread-safe persistent Stockfish UCI lifecycle manager
 │   └── theme.py              # Board theme color definitions
-├── tests/                    # Automated pytest suite (AI, rules, draws, Stockfish)
+├── tests/                    # Automated pytest suite (54 tests: AI, analysis, rules, draws, Stockfish)
 ├── build_exe.bat             # Windows PyInstaller packaging script
 ├── CLASS_DIAGRAM.md          # Architecture & UML class specifications
 ├── Chess-AI UML Class Diagram.png # Comprehensive UML diagram with Legend

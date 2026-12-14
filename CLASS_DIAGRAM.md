@@ -21,6 +21,8 @@ classDiagram
     class Const {
         +int WIDTH
         +int HEIGHT
+        +int EVAL_BAR_WIDTH
+        +int TOTAL_WIDTH
         +int BAR_HEIGHT
         +int TOTAL_HEIGHT
         +int ROWS
@@ -32,9 +34,13 @@ classDiagram
         +Surface screen
         +Game game
         +ChessAI ai
+        -Lock _ai_lock
         +__init__()
         +open_menu(is_initial: bool)
         +show_promotion_dialog(color: str) str
+        -_reset_async_state()
+        -_trigger_analysis(show_hint: bool)
+        -_trigger_ai_move()
         +mainloop()
     }
 
@@ -87,6 +93,10 @@ classDiagram
         +list position_history
         +dict position_counts
         +list undo_stack
+        +float eval_cp
+        +int eval_mate
+        +Move hint_move
+        +bool ai_thinking
         +Rect claim_draw_rect
         +bool ai_mode
         +bool auto_mode
@@ -113,6 +123,8 @@ classDiagram
         +show_last_move(surface)
         +show_check(surface)
         +show_hover(surface)
+        +show_eval_bar(surface)
+        +show_hint(surface)
         +show_status_bar(surface)
         +show_game_over_banner(surface)
         +handle_mouse_motion(pos)
@@ -161,14 +173,17 @@ classDiagram
         +dict piece_values
         +int last_nodes_searched
         +int last_search_depth
+        -dict _tt
         +__init__(difficulty, theme, engine_manager)
         +set_difficulty(level)
         +set_theme(theme)
         +_get_stockfish_move(board, time_limit, elo) chess.Move
         +get_best_move(board, time_limit) chess.Move
+        +analyze_position(board, time_limit) dict
         +_greedy_best_move(board, legal_moves) chess.Move
         +_score_move(board, move, pv_move) int
         +_order_moves(board, moves, pv_move) list
+        +quiescence(board, alpha, beta, maximizing_player, deadline, q_depth) float
         +minimax(board, depth, alpha, beta, maximizing_player, deadline) float
         +evaluate_board(board) float
         +close()
@@ -185,6 +200,7 @@ classDiagram
         +stop(timeout)
         +restart() bool
         +get_best_move(board, time_limit, elo) chess.Move
+        +analyze_position(board, time_limit) dict
     }
 
     class Square {
