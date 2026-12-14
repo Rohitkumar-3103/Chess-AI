@@ -56,6 +56,13 @@ class Game:
         self.check = False
         self.checkmate = False
         self.stalemate = False
+        self.draw = False
+        self.draw_reason = None
+        self.can_claim_threefold = False
+        self.can_claim_fifty_moves = False
+        self.position_history = []
+        self.position_counts = {}
+        self.undo_stack = []
         self.ai_mode = True
         self.auto_mode = False
         self.ai_player = 'black'
@@ -101,6 +108,7 @@ class Game:
 
         # Toolbar Buttons Rects
         self._init_buttons()
+        self._record_current_position()
 
     def _init_buttons(self):
         y = HEIGHT + 48
@@ -113,6 +121,7 @@ class Game:
             'reticle': pygame.Rect(446, y, 116, h),
             'level': pygame.Rect(570, y, 142, h)
         }
+        self.claim_draw_rect = None
         # Modal buttons
         self.modal_rematch_rect = pygame.Rect(155, 385, 185, 42)
         self.modal_menu_rect = pygame.Rect(360, 385, 185, 42)
@@ -257,8 +266,77 @@ class Game:
                         board.ep_square = chess.square(col, 2)
                     else:
                         board.ep_square = chess.square(col, 5)
-                        
+
+        board.halfmove_clock = getattr(self.board, 'halfmove_clock', 0)
         return board
+
+    def _get_position_key(self):
+        """Return a FIDE-accurate repetition key (pieces, turn, castling, legal ep)."""
+        py_board = self.to_chess_board()
+        parts = py_board.fen().split(' ')
+        ep_part = parts[3] if py_board.has_legal_en_passant() else '-'
+        return (parts[0], parts[1], parts[2], ep_part)
+
+    def _record_current_position(self):
+        """Record the current position key in repetition history."""
+        key = self._get_position_key()
+        self.position_history.append(key)
+        self.position_counts[key] = self.position_counts.get(key, 0) + 1
+        return key
+
+    def save_undo_state(self):
+        """Snapshot board and turn state before a move so undo preserves history."""
+        import copy
+        self.undo_stack.append((
+            copy.deepcopy(self.board),
+            self.next_player,
+            self.white_time,
+            self.black_time,
+        ))
+
+    def undo_move(self):
+        """Revert the last move while keeping repetition history and draw state accurate."""
+        if not self.undo_stack:
+            return False
+
+        if len(self.position_history) > 1:
+            removed_key = self.position_history.pop()
+            new_count = self.position_counts.get(removed_key, 1) - 1
+            if new_count <= 0:
+                self.position_counts.pop(removed_key, None)
+            else:
+                self.position_counts[removed_key] = new_count
+
+        prev_board, prev_player, prev_w_time, prev_b_time = self.undo_stack.pop()
+        self.board = prev_board
+        self.next_player = prev_player
+        self.white_time = prev_w_time
+        self.black_time = prev_b_time
+        self.game_over = False
+        self.game_over_dismissed = False
+        self.draw = False
+        self.draw_reason = None
+        self.timeout_winner = None
+        self.deselect()
+        self.update_game_state()
+        return True
+
+    def can_claim_draw(self):
+        """Return True if the player to move can claim a threefold or fifty-move draw."""
+        return not self.game_over and (self.can_claim_threefold or self.can_claim_fifty_moves)
+
+    def claim_draw(self):
+        """Claim an eligible draw (threefold repetition or fifty-move rule)."""
+        if not self.can_claim_draw():
+            return False
+        self.draw = True
+        if self.can_claim_threefold:
+            self.draw_reason = 'threefold_repetition'
+        else:
+            self.draw_reason = 'fifty_moves'
+        self.game_over = True
+        self.game_over_dismissed = False
+        return True
 
     # -------------------------------------------------------------
     # RENDERING METHODS
@@ -465,7 +543,18 @@ class Game:
         imb = self.get_material_imbalance()
         if imb != 0:
             imb_str = f"+{imb}" if imb > 0 else f"+{abs(imb)}"
-            self.draw_pill(surface, imb_str, curr_x + 4, r1_y, (36, 34, 30), (58, 55, 48), (210, 208, 200))
+            curr_x = self.draw_pill(surface, imb_str, curr_x + 4, r1_y, (36, 34, 30), (58, 55, 48), (210, 208, 200))
+
+        # Claim Draw pill when eligible (threefold repetition or fifty-move rule)
+        if self.can_claim_draw():
+            claim_x = curr_x + 6
+            is_hover = (self.hovered_btn == 'claim_draw')
+            c_bg = (74, 58, 22) if is_hover else (56, 44, 18)
+            c_border = (220, 175, 65) if is_hover else (175, 138, 50)
+            end_x = self.draw_pill(surface, "Claim Draw", claim_x, r1_y, c_bg, c_border, (255, 224, 120))
+            self.claim_draw_rect = pygame.Rect(claim_x, r1_y, end_x - claim_x, 22)
+        else:
+            self.claim_draw_rect = None
 
         # 2. Right: Digital Clocks
         clock_rx = WIDTH - 12
@@ -659,9 +748,29 @@ class Game:
             title = f"{winner} Won by Checkmate!"
             sub = f"Victory by checkmate. Outstanding match."
             title_col = (129, 182, 76)
-        elif self.stalemate:
+        elif self.stalemate or self.draw_reason == 'stalemate':
             title = "Drawn by Stalemate"
             sub = "No legal moves remaining with the King safe."
+            title_col = (210, 208, 200)
+        elif self.draw_reason == 'threefold_repetition':
+            title = "Drawn by Threefold Repetition"
+            sub = "Draw claimed after the same position occurred 3 times."
+            title_col = (210, 208, 200)
+        elif self.draw_reason == 'fivefold_repetition':
+            title = "Drawn by Fivefold Repetition"
+            sub = "Automatic draw: the same position occurred 5 times."
+            title_col = (210, 208, 200)
+        elif self.draw_reason == 'fifty_moves':
+            title = "Drawn by Fifty-Move Rule"
+            sub = "Draw claimed after 50 moves without pawn move or capture."
+            title_col = (210, 208, 200)
+        elif self.draw_reason == 'seventyfive_moves':
+            title = "Drawn by 75-Move Rule"
+            sub = "Automatic draw: 75 moves without pawn move or capture."
+            title_col = (210, 208, 200)
+        elif self.draw_reason == 'insufficient_material':
+            title = "Drawn by Insufficient Material"
+            sub = "Neither side has enough material to force checkmate."
             title_col = (210, 208, 200)
         else:
             title = "Game Over"
@@ -718,11 +827,15 @@ class Game:
 
         # Check toolbar buttons
         if pos[1] >= HEIGHT:
-            for key, rect in self.buttons.items():
-                if rect.collidepoint(pos):
-                    self.hovered_btn = key
-                    is_hand = True
-                    break
+            if self.claim_draw_rect and self.claim_draw_rect.collidepoint(pos):
+                self.hovered_btn = 'claim_draw'
+                is_hand = True
+            else:
+                for key, rect in self.buttons.items():
+                    if rect.collidepoint(pos):
+                        self.hovered_btn = key
+                        is_hand = True
+                        break
         elif self.game_over and not self.game_over_dismissed:
             if (self.modal_rematch_rect and self.modal_rematch_rect.collidepoint(pos)) or \
                (self.modal_menu_rect and self.modal_menu_rect.collidepoint(pos)) or \
@@ -750,6 +863,8 @@ class Game:
                 return 'dismiss'
 
         if pos[1] >= HEIGHT:
+            if self.claim_draw_rect and self.claim_draw_rect.collidepoint(pos):
+                return 'claim_draw'
             for key, rect in self.buttons.items():
                 if rect.collidepoint(pos):
                     return key
@@ -765,6 +880,7 @@ class Game:
 
         self.next_player = 'white' if self.next_player == 'black' else 'black'
         self.last_tick = time.time()
+        self._record_current_position()
         self.update_game_state()
 
     def set_hover(self, row, col):
@@ -815,6 +931,54 @@ class Game:
             self.checkmate = False
             self.stalemate = False
 
-        if self.checkmate or self.stalemate:
+        # Checkmate takes precedence over all draw conditions
+        if self.checkmate:
+            self.draw = False
+            self.draw_reason = None
+            self.can_claim_threefold = False
+            self.can_claim_fifty_moves = False
             self.game_over = True
             self.game_over_dismissed = False
+            return
+
+        if self.stalemate:
+            self.draw = True
+            self.draw_reason = 'stalemate'
+            self.can_claim_threefold = False
+            self.can_claim_fifty_moves = False
+            self.game_over = True
+            self.game_over_dismissed = False
+            return
+
+        if self.board.is_insufficient_material():
+            self.draw = True
+            self.draw_reason = 'insufficient_material'
+            self.can_claim_threefold = False
+            self.can_claim_fifty_moves = False
+            self.game_over = True
+            self.game_over_dismissed = False
+            return
+
+        current_key = self.position_history[-1] if self.position_history else self._get_position_key()
+        rep_count = self.position_counts.get(current_key, 1)
+
+        if rep_count >= 5:
+            self.draw = True
+            self.draw_reason = 'fivefold_repetition'
+            self.can_claim_threefold = True
+            self.can_claim_fifty_moves = self.board.halfmove_clock >= 100
+            self.game_over = True
+            self.game_over_dismissed = False
+            return
+
+        if self.board.halfmove_clock >= 150:
+            self.draw = True
+            self.draw_reason = 'seventyfive_moves'
+            self.can_claim_threefold = rep_count >= 3
+            self.can_claim_fifty_moves = True
+            self.game_over = True
+            self.game_over_dismissed = False
+            return
+
+        self.can_claim_threefold = (rep_count >= 3)
+        self.can_claim_fifty_moves = (self.board.halfmove_clock >= 100)

@@ -1,4 +1,5 @@
 import os
+from paths import get_resource_path
 
 class Piece:
 
@@ -14,7 +15,7 @@ class Piece:
         self.texture_rect = texture_rect
 
     def set_texture(self, size=80):
-        self.texture = os.path.join(
+        self.texture = get_resource_path(
             f'assets/images/imgs-{size}px/{self.color}_{self.name}.png'
         )
 

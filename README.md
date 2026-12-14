@@ -11,13 +11,25 @@ An intelligent, object-oriented Chess application built with **Python**, **Pygam
 
 ## 🌟 Key Features
 
-### 🤖 6-Tier Adaptive AI Opponent
-- **Level 1 — Beginner (~400 Elo):** 1-ply search with a 50% blunder rate for beginners.
-- **Level 2 — Casual (~800 Elo):** 1-ply greedy evaluation capturing free pieces and avoiding immediate blunders.
-- **Level 3 — Intermediate (~1200 Elo):** 3-ply Minimax search with Alpha-Beta pruning and positional piece-square evaluation tables.
-- **Level 4 — Advanced (~1600 Elo):** Stockfish engine constrained to 1600 UCI Elo rating (Minimax 4-ply fallback).
-- **Level 5 — Master (~2200 Elo):** Stockfish engine constrained to 2200 UCI Elo rating (Minimax 5-ply fallback).
-- **Level 6 — Superhuman GM (3000+ Elo):** Full unconstrained Stockfish 17 analysis for grandmaster-level play.
+### 🤖 6-Tier Adaptive AI Opponent & Algorithms
+- **Level 1 — Beginner (~400 Elo):** 1-ply side-aware evaluation with a 50% random blunder rate.
+- **Level 2 — Casual (~800 Elo):** 1-ply side-aware greedy evaluation capturing free pieces and avoiding immediate blunders.
+- **Level 3 — Intermediate (~1200 Elo):** Iterative-deepening Minimax with Alpha-Beta pruning, in-search deadline enforcement, MVV-LVA + check + promotion move ordering, and positional evaluation (material, piece-square tables, mobility, king safety, pawn structure).
+- **Level 4 — Advanced (~1600 Elo):** Persistent Stockfish 17 UCI engine constrained to `UCI_Elo = 1600` (Minimax fallback if binary unavailable).
+- **Level 5 — Master (~2200 Elo):** Persistent Stockfish 17 UCI engine constrained to `UCI_Elo = 2200` (Minimax fallback if binary unavailable).
+- **Level 6 — Superhuman GM (3000+ Elo):** Full unconstrained Stockfish 17 analysis via a thread-safe persistent UCI process.
+
+### ⚖️ Complete Chess Rules & Draw Detection
+- **Standard Rules:** Castling (kingside & queenside), en passant, pawn promotion (Queen/Rook/Bishop/Knight), check, checkmate, and stalemate.
+- **Claimable Draws:** Threefold repetition (accounting for side to move, castling rights, and legal en passant) and the 50-move rule (100 half-moves without pawn move or capture), surfaced via an interactive **Claim Draw** pill in the status bar.
+- **Automatic Draws:** Fivefold repetition, 75-move rule (150 half-moves), and insufficient material (K vs K, K+B vs K, K+N vs K, same-color bishops).
+- **Checkmate Precedence:** Checkmate always takes precedence over draw conditions.
+
+### 📸 Screenshots
+
+| Live Gameplay (Emerald Theme) | Draw Notification Modal |
+|:---:|:---:|
+| ![Gameplay](assets/screenshots/gameplay.png) | ![Draw Modal](assets/screenshots/draw_modal.png) |
 
 ### 🎨 Visual & Audio Experience
 - **Modern Glassmorphic Start Menu:** Sleek dark-mode dialog with translucent board backdrop, tactile 3D cards, AI difficulty badges (LVL 2/4/6), side selectors, customizable time controls, and live selection summary pill.
@@ -42,24 +54,24 @@ The project is structured with clean Object-Oriented Principles (OOP). Full arch
 ![Chess-AI UML Class Diagram](Chess-AI%20UML%20Class%20Diagram.png)
 
 ```
-                    ┌─────────────┐
-                    │    Main     │
-                    └──────┬──────┘
-             ┌─────────────┼─────────────┐
-             ▼             ▼             ▼
-       ┌───────────┐ ┌───────────┐ ┌───────────┐
-       │ StartMenu │ │   Game    │ │  ChessAI  │
-       └───────────┘ └─────┬─────┘ └───────────┘
-                     ┌─────┴─────┐
-                     ▼           ▼
-               ┌───────────┐ ┌───────────┐
-               │   Board   │ │  Config   │
-               └─────┬─────┘ └───────────┘
-               ┌─────┴─────┐
-               ▼           ▼
-         ┌───────────┐ ┌───────────┐
-         │  Square   │ │   Piece   │
-         └───────────┘ └───────────┘
+                     ┌─────────────┐
+                     │    Main     │
+                     └──────┬──────┘
+              ┌─────────────┼─────────────┐
+              ▼             ▼             ▼
+        ┌───────────┐ ┌───────────┐ ┌───────────┐
+        │ StartMenu │ │   Game    │ │  ChessAI  │
+        └───────────┘ └─────┬─────┘ └─────┬─────┘
+                      ┌─────┴─────┐       ▼
+                      ▼           ▼ ┌──────────────────┐
+                ┌───────────┐ ┌───────────┐ │ StockfishManager │
+                │   Board   │ │  Config   │ └──────────────────┘
+                └─────┬─────┘ └───────────┘
+                ┌─────┴─────┐
+                ▼           ▼
+          ┌───────────┐ ┌───────────┐
+          │  Square   │ │   Piece   │
+          └───────────┘ └───────────┘
 ```
 
 ---
@@ -91,7 +103,17 @@ Or run via Python terminal:
 ```bash
 python main.py
 ```
-*(or `python src/main.py`)*
+### 5. Build Standalone Windows Executable (Optional)
+```bat
+build_exe.bat
+```
+This uses PyInstaller to bundle `assets/` and `src/stockfish.exe` into `dist/Chess-AI.exe`.
+
+### 6. Run Automated Tests
+```bash
+python -m pytest -v
+```
+Runs the full test suite (`tests/test_chess_ai.py`, `tests/test_chess_rules.py`, `tests/test_stockfish_manager.py`, and `tests/test_draw_rules.py`).
 
 ---
 
@@ -139,7 +161,10 @@ Chess-AI/
 │   ├── sound.py              # Pygame audio player wrapper
 │   ├── square.py             # Board square representation
 │   ├── stockfish.exe         # Stockfish 17 AVX2 engine binary
+│   ├── stockfish_manager.py  # Thread-safe persistent Stockfish UCI lifecycle manager
 │   └── theme.py              # Board theme color definitions
+├── tests/                    # Automated pytest suite (AI, rules, draws, Stockfish)
+├── build_exe.bat             # Windows PyInstaller packaging script
 ├── CLASS_DIAGRAM.md          # Architecture & UML class specifications
 ├── Chess-AI UML Class Diagram.png # Comprehensive UML diagram with Legend
 ├── Chess-AI Class Diagram.png # Blueprint architecture diagram

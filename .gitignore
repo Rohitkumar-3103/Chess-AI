@@ -30,4 +30,5 @@ Desktop.ini
 *.log
 build/
 dist/
+*.spec
 *.egg-info/

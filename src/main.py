@@ -6,6 +6,7 @@ from game import Game
 from square import Square
 from move import Move
 from chess_ai import ChessAI
+from stockfish_manager import get_shared_stockfish_manager, shutdown_shared_stockfish_manager
 from menu import StartMenu
 
 class Main:
@@ -15,7 +16,10 @@ class Main:
         self.screen = pygame.display.set_mode((WIDTH, TOTAL_HEIGHT))
         pygame.display.set_caption('Chess AI')
         self.game = Game()
+        self.ai = ChessAI(difficulty=self.game.ai_difficulty)
         self.open_menu(is_initial=True)
+        if self.game.ai_difficulty >= 4:
+            self.ai.engine_manager.start()
 
     def open_menu(self, is_initial=False):
         # Render board visuals under the modal backdrop
@@ -146,9 +150,9 @@ class Main:
                 pygame.display.update()
                 if game.auto_mode:
                     pygame.time.wait(200)
-                ai = ChessAI(difficulty=game.ai_difficulty)
+                self.ai.set_difficulty(game.ai_difficulty)
                 chess_board = game.to_chess_board()
-                best_move = ai.get_best_move(chess_board, time_limit=0.5)
+                best_move = self.ai.get_best_move(chess_board, time_limit=0.5)
                 
                 if best_move and not game.game_over:
                     initial_row = 7 - (best_move.from_square // 8)
@@ -185,6 +189,7 @@ class Main:
                                 ai_move.promo_piece = 'knight'
                                 
                         captured = board.squares[final_row][final_col].has_piece()
+                        game.save_undo_state()
                         board.move(piece, ai_move)
                         board.set_true_en_passant(piece)
                         game.play_sound(captured)
@@ -216,6 +221,8 @@ class Main:
                             game.change_reticle_color()
                         elif btn_action == 'level':
                             game.ai_difficulty = (game.ai_difficulty % 6) + 1
+                        elif btn_action == 'claim_draw':
+                            game.claim_draw()
                         # Click handled
                         continue
 
@@ -240,6 +247,7 @@ class Main:
                                         move.promo_piece = promo_choice
 
                                     captured = board.squares[clicked_row][clicked_col].has_piece()
+                                    game.save_undo_state()
                                     board.move(game.selected_piece, move)
                                     board.set_true_en_passant(game.selected_piece)
 
@@ -300,6 +308,7 @@ class Main:
                                     move.promo_piece = promo_choice
 
                                 captured = board.squares[released_row][released_col].has_piece()
+                                game.save_undo_state()
                                 board.move(dragger.piece, move)
                                 board.set_true_en_passant(dragger.piece)                            
 
@@ -350,6 +359,7 @@ class Main:
 
                 # Quit Application
                 elif event.type == pygame.QUIT:
+                    shutdown_shared_stockfish_manager()
                     pygame.quit()
                     sys.exit()
             
@@ -358,4 +368,7 @@ class Main:
 
 if __name__ == '__main__':
     main = Main()
-    main.mainloop()
+    try:
+        main.mainloop()
+    finally:
+        shutdown_shared_stockfish_manager()

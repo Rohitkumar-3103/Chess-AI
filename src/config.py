@@ -3,6 +3,7 @@ import os
 
 from sound import Sound
 from theme import Theme
+from paths import get_resource_path
 
 class Config:
 
@@ -14,9 +15,9 @@ class Config:
         self.font = pygame.font.SysFont('segoeui,segoe ui,helvetica,arial', 16, bold=True)
 
         self.move_sound = Sound(
-            os.path.join('assets/sounds/move.wav'))
+            get_resource_path('assets/sounds/move.wav'))
         self.capture_sound = Sound(
-            os.path.join('assets/sounds/capture.wav'))
+            get_resource_path('assets/sounds/capture.wav'))
 
         # Tactical Modern Viewfinder Reticle Colors (Blue, Green, White, Red)
         self.reticle_colors = {

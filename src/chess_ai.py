@@ -1,21 +1,37 @@
 import chess
 import random
-from typing import Optional, Tuple
+from typing import List, Optional
 import time
 from color import Color
 from theme import Theme
+from stockfish_manager import StockfishManager, get_shared_stockfish_manager
+
+
+class _SearchTimeout(Exception):
+    """Internal exception raised when iterative deepening exceeds its deadline."""
+    pass
+
 
 class ChessAI:
-    def __init__(self, difficulty: int = 3, theme: Optional[Theme] = None):
+    def __init__(
+        self,
+        difficulty: int = 3,
+        theme: Optional[Theme] = None,
+        engine_manager: Optional[StockfishManager] = None,
+    ):
         """
         Initialize the Chess AI with a difficulty level and optional theme.
         
         Args:
             difficulty (int): Level of AI strength (1-6, 6 = Stockfish GM)
             theme (Optional[Theme]): Theme for visualization
+            engine_manager (Optional[StockfishManager]): Persistent Stockfish manager
         """
         self.difficulty = max(1, min(6, difficulty))
         self.theme = theme
+        self.engine_manager = engine_manager or get_shared_stockfish_manager()
+        self.last_nodes_searched = 0
+        self.last_search_depth = 0
         self.piece_values = {
             chess.PAWN: 1,
             chess.KNIGHT: 3,
@@ -34,37 +50,13 @@ class ChessAI:
         self.theme = theme
         
     def _get_stockfish_move(self, board: chess.Board, time_limit: float = 0.5, elo: Optional[int] = None) -> Optional[chess.Move]:
-        """Query Stockfish engine with optional UCI_Elo rating limit"""
-        import os
-        import chess.engine
-        
-        possible_paths = [
-            os.path.join(os.path.dirname(__file__), 'stockfish.exe'),
-            os.path.abspath('src/stockfish.exe'),
-            'stockfish.exe',
-            'stockfish'
-        ]
-        
-        sf_path = None
-        for p in possible_paths:
-            if os.path.isfile(p):
-                sf_path = p
-                break
-                
-        if sf_path:
-            try:
-                engine = chess.engine.SimpleEngine.popen_uci(sf_path)
-                if elo is not None:
-                    # Stockfish UCI Elo range is 1320-3190
-                    target_elo = max(1320, min(3190, elo))
-                    engine.configure({"UCI_LimitStrength": True, "UCI_Elo": target_elo})
-                result = engine.play(board, chess.engine.Limit(time=min(time_limit, 0.3)))
-                engine.quit()
-                return result.move
-            except Exception as e:
-                print(f"Stockfish engine error: {e}")
-                return None
-        return None
+        """Query the persistent Stockfish engine with optional UCI_Elo rating limit."""
+        return self.engine_manager.get_best_move(board, time_limit=time_limit, elo=elo)
+
+    def close(self) -> None:
+        """Stop the associated Stockfish engine manager if running."""
+        if self.engine_manager is not None:
+            self.engine_manager.stop()
     
     def get_best_move(self, board: chess.Board, time_limit: float = 5.0) -> chess.Move:
         """
@@ -76,13 +68,18 @@ class ChessAI:
         Level 5: Master (Elo ~2200) - Stockfish @ 2200 ELO (Fallback: 5-ply Minimax)
         Level 6: Superhuman GM (Elo 3000+) - Stockfish Full Power
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
+        deadline = start_time + max(0.0, time_limit)
+        self.last_nodes_searched = 0
+        self.last_search_depth = 0
         legal_moves = list(board.legal_moves)
-        
+        if not legal_moves:
+            raise ValueError("No legal moves available")
+
         # Early exit if only one move
         if len(legal_moves) == 1:
             return legal_moves[0]
-            
+
         # Level 6: Superhuman GM (Elo 3000+) - Stockfish Full Unrestricted Power
         if self.difficulty == 6:
             sf_move = self._get_stockfish_move(board, time_limit, elo=None)
@@ -105,144 +102,220 @@ class ChessAI:
         if self.difficulty == 1:
             if random.random() < 0.5:
                 return random.choice(legal_moves)
-            # Greedy 1-ply best move
-            best_move = None
-            best_value = -float('inf')
-            for move in legal_moves:
-                board.push(move)
-                value = self.evaluate_board(board)
-                board.pop()
-                if value > best_value:
-                    best_value = value
-                    best_move = move
-            return best_move or random.choice(legal_moves)
+            return self._greedy_best_move(board, legal_moves)
 
         # Level 2: Casual (Elo ~800) - 1-ply greedy
         if self.difficulty == 2:
-            best_move = None
-            best_value = -float('inf')
-            for move in legal_moves:
-                board.push(move)
-                value = self.evaluate_board(board)
-                board.pop()
-                if value > best_value:
-                    best_value = value
-                    best_move = move
-            return best_move or random.choice(legal_moves)
-        
+            return self._greedy_best_move(board, legal_moves)
+
         # For Level 3 (Elo ~1200) or Minimax Fallbacks (Levels 4-6 if Stockfish binary missing)
         max_depth = self.difficulty + 1
+        maximizing_root = (board.turn == chess.WHITE)
+        ordered_moves = self._order_moves(board, legal_moves)
+        best_move = ordered_moves[0]
+
+        # Iterative deepening: preserve last fully completed depth on timeout
+        for depth in range(1, max_depth + 1):
+            if time.perf_counter() >= deadline:
+                break
+
+            alpha = -float('inf')
+            beta = float('inf')
+            current_best = None
+            current_value = -float('inf') if maximizing_root else float('inf')
+            search_moves = self._order_moves(board, legal_moves, pv_move=best_move)
+
+            try:
+                for move in search_moves:
+                    if time.perf_counter() >= deadline:
+                        raise _SearchTimeout()
+
+                    board.push(move)
+                    try:
+                        value = self.minimax(
+                            board,
+                            depth - 1,
+                            alpha,
+                            beta,
+                            not maximizing_root,
+                            deadline=deadline,
+                        )
+                    finally:
+                        board.pop()
+
+                    if maximizing_root:
+                        if value > current_value or current_best is None:
+                            current_value = value
+                            current_best = move
+                        alpha = max(alpha, current_value)
+                    else:
+                        if value < current_value or current_best is None:
+                            current_value = value
+                            current_best = move
+                        beta = min(beta, current_value)
+
+                if current_best is not None:
+                    best_move = current_best
+                    self.last_search_depth = depth
+            except _SearchTimeout:
+                break
+
+        return best_move
+
+    def _greedy_best_move(self, board: chess.Board, legal_moves: List[chess.Move]) -> chess.Move:
+        """Select the best 1-ply move from the side-to-move's perspective."""
+        maximizing = (board.turn == chess.WHITE)
         best_move = None
-        best_value = -float('inf')
-        alpha = -float('inf')
-        beta = float('inf')
-        
-        # Iterative deepening
-        for depth in range(1, max_depth + 1):
-            if time.time() - start_time > time_limit:
-                break
-                
-            current_best = None
-            current_value = -float('inf')
-            
-            for move in legal_moves:
-                board.push(move)
-                value = self.minimax(board, depth - 1, alpha, beta, False)
-                board.pop()
-                
-                if value > current_value:
-                    current_value = value
-                    current_best = move
-                    
-                alpha = max(alpha, value)
-                
-            if current_best is not None:
-                best_move = current_best
-                best_value = current_value
-        
+        best_value = -float('inf') if maximizing else float('inf')
+
+        for move in self._order_moves(board, legal_moves):
+            board.push(move)
+            self.last_nodes_searched += 1
+            value = self.evaluate_board(board)
+            board.pop()
+
+            if maximizing:
+                if value > best_value or best_move is None:
+                    best_value = value
+                    best_move = move
+            else:
+                if value < best_value or best_move is None:
+                    best_value = value
+                    best_move = move
+
         return best_move or random.choice(legal_moves)
-        for depth in range(1, max_depth + 1):
-            if time.time() - start_time > time_limit:
-                break
-                
-            current_best = None
-            current_value = -float('inf')
-            
-            for move in legal_moves:
-                board.push(move)
-                value = self.minimax(board, depth - 1, alpha, beta, False)
-                board.pop()
-                
-                if value > current_value:
-                    current_value = value
-                    current_best = move
-                    
-                # Update alpha for alpha-beta pruning
-                alpha = max(alpha, value)
-                
-            # Only update if we completed the depth search
-            if current_best is not None:
-                best_move = current_best
-                best_value = current_value
-        
-        return best_move or random.choice(legal_moves)
-    
-    def minimax(self, board: chess.Board, depth: int, alpha: float, beta: float, 
-                maximizing_player: bool) -> float:
+
+    def _score_move(self, board: chess.Board, move: chess.Move, pv_move: Optional[chess.Move] = None) -> int:
+        """Heuristic score for move ordering (higher = searched earlier)."""
+        if pv_move is not None and move == pv_move:
+            return 1_000_000
+
+        score = 0
+        if move.promotion is not None:
+            score += 900 + self.piece_values.get(move.promotion, 0) * 10
+
+        if board.is_capture(move):
+            attacker = board.piece_at(move.from_square)
+            victim = board.piece_at(move.to_square)
+            attacker_val = self.piece_values.get(attacker.piece_type, 1) if attacker else 1
+            if victim is not None:
+                victim_val = self.piece_values.get(victim.piece_type, 1)
+            elif board.is_en_passant(move):
+                victim_val = self.piece_values[chess.PAWN]
+            else:
+                victim_val = 1
+            score += 100 * victim_val - attacker_val + 500
+
+        if board.gives_check(move):
+            score += 200
+
+        return score
+
+    def _order_moves(
+        self,
+        board: chess.Board,
+        moves: List[chess.Move],
+        pv_move: Optional[chess.Move] = None,
+    ) -> List[chess.Move]:
+        """Order moves to improve alpha-beta pruning efficiency."""
+        return sorted(moves, key=lambda m: self._score_move(board, m, pv_move), reverse=True)
+
+    def minimax(
+        self,
+        board: chess.Board,
+        depth: int,
+        alpha: float,
+        beta: float,
+        maximizing_player: bool,
+        deadline: Optional[float] = None,
+    ) -> float:
         """
-        Minimax algorithm with alpha-beta pruning.
-        
+        Minimax algorithm with alpha-beta pruning and optional search deadline.
+
         Args:
             board: Current board state
             depth: Current search depth
             alpha: Alpha value for pruning
             beta: Beta value for pruning
-            maximizing_player: Whether current player is maximizing
-            
+            maximizing_player: Whether current player is maximizing (White)
+            deadline: Optional perf_counter timestamp after which search aborts
+
         Returns:
-            Evaluation score for the position
+            White-relative evaluation score for the position
         """
-        if depth == 0 or board.is_game_over():
+        if deadline is not None and time.perf_counter() >= deadline:
+            raise _SearchTimeout()
+
+        self.last_nodes_searched += 1
+
+        if board.is_checkmate():
+            # Prefer faster mates and slower losses
+            return (-100000.0 - depth) if board.turn == chess.WHITE else (100000.0 + depth)
+
+        if (
+            board.is_stalemate()
+            or board.is_insufficient_material()
+            or board.is_seventyfive_moves()
+            or board.is_fivefold_repetition()
+        ):
+            return 0.0
+
+        if depth == 0:
             return self.evaluate_board(board)
-        
+
+        moves = self._order_moves(board, list(board.legal_moves))
+
         if maximizing_player:
             max_eval = -float('inf')
-            for move in board.legal_moves:
+            for move in moves:
                 board.push(move)
-                eval = self.minimax(board, depth - 1, alpha, beta, False)
-                board.pop()
-                max_eval = max(max_eval, eval)
-                alpha = max(alpha, eval)
+                try:
+                    eval_score = self.minimax(
+                        board, depth - 1, alpha, beta, False, deadline=deadline
+                    )
+                finally:
+                    board.pop()
+                max_eval = max(max_eval, eval_score)
+                alpha = max(alpha, eval_score)
                 if beta <= alpha:
                     break
             return max_eval
         else:
             min_eval = float('inf')
-            for move in board.legal_moves:
+            for move in moves:
                 board.push(move)
-                eval = self.minimax(board, depth - 1, alpha, beta, True)
-                board.pop()
-                min_eval = min(min_eval, eval)
-                beta = min(beta, eval)
+                try:
+                    eval_score = self.minimax(
+                        board, depth - 1, alpha, beta, True, deadline=deadline
+                    )
+                finally:
+                    board.pop()
+                min_eval = min(min_eval, eval_score)
+                beta = min(beta, eval_score)
                 if beta <= alpha:
                     break
             return min_eval
-    
+
     def evaluate_board(self, board: chess.Board) -> float:
         """
         Evaluate the current board position.
-        
+
         Args:
             board: Current board state
-            
+
         Returns:
             Evaluation score (positive favors white, negative favors black)
         """
         if board.is_checkmate():
-            return -float('inf') if board.turn == chess.WHITE else float('inf')
-        
-        if board.is_stalemate() or board.is_insufficient_material() or board.is_seventyfive_moves():
-            return 0
+            return -100000.0 if board.turn == chess.WHITE else 100000.0
+
+        if (
+            board.is_stalemate()
+            or board.is_insufficient_material()
+            or board.is_seventyfive_moves()
+            or board.is_fivefold_repetition()
+        ):
+            return 0.0
         
         # Material evaluation
         material = 0
@@ -405,16 +478,21 @@ class ChessAI:
         return positional / 100.0
     
     def evaluate_mobility(self, board: chess.Board) -> float:
-        """Evaluate mobility (number of legal moves)"""
+        """Evaluate mobility (number of legal moves: white - black)."""
         if board.is_checkmate():
-            return 0
-            
-        white_moves = len(list(board.legal_moves))
-        board.push(chess.Move.null())  # Switch turn
-        black_moves = len(list(board.legal_moves))
-        board.pop()
-        
-        return white_moves - black_moves
+            return 0.0
+
+        current_moves = board.legal_moves.count()
+        if board.is_check():
+            other_moves = 0
+        else:
+            board.push(chess.Move.null())
+            other_moves = board.legal_moves.count()
+            board.pop()
+
+        if board.turn == chess.WHITE:
+            return float(current_moves - other_moves)
+        return float(other_moves - current_moves)
     
     def evaluate_king_safety(self, board: chess.Board) -> float:
         """Evaluate king safety based on pawn shield and enemy attacks"""

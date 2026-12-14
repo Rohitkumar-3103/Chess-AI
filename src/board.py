@@ -3,6 +3,7 @@ from square import Square
 from piece import *
 from move import Move
 from sound import Sound
+from paths import get_resource_path
 import copy
 import os
 
@@ -11,15 +12,19 @@ class Board:
     def __init__(self):
         self.squares = [[0, 0, 0, 0, 0, 0, 0, 0] for col in range(COLS)]
         self.last_move = None
+        self.halfmove_clock = 0
         self._create()
         self._add_pieces('white')
         self._add_pieces('black')
 
-    def move(self, piece, move, testing=False):
+    def move(self, piece, move, testing=False, _is_castling_rook=False):
         # Store the current state before making the move
         initial = move.initial
         final = move.final
         en_passant_empty = self.squares[final.row][final.col].isempty()
+        was_capture = not en_passant_empty or (
+            isinstance(piece, Pawn) and final.col != initial.col and en_passant_empty
+        )
 
         # console board move update
         self.squares[initial.row][initial.col].piece = None
@@ -35,7 +40,7 @@ class Board:
 
                 if not testing:
                     sound = Sound(
-                        os.path.join('assets/sounds/capture.wav'))
+                        get_resource_path('assets/sounds/capture.wav'))
                     sound.play()
             
             # pawn promotion
@@ -54,7 +59,7 @@ class Board:
                     rook_initial = Square(initial.row, rook_col)
                     rook_final = Square(initial.row, 3 if diff < 0 else 5)
                     rook_move = Move(rook_initial, rook_final)
-                    self.move(rook, rook_move, testing=testing)
+                    self.move(rook, rook_move, testing=testing, _is_castling_rook=True)
 
         # move
         piece.moved = True
@@ -70,6 +75,13 @@ class Board:
             self.set_true_en_passant(piece)
         else:
             self.disable_all_en_passant()
+
+        # fifty-move / seventy-five-move halfmove clock
+        if not _is_castling_rook:
+            if isinstance(piece, Pawn) or was_capture:
+                self.halfmove_clock = 0
+            else:
+                self.halfmove_clock += 1
 
     def disable_all_en_passant(self):
         for row in range(ROWS):
@@ -484,6 +496,34 @@ class Board:
                     if len(piece.moves) > 0:
                         return False
         return True
+
+    def is_insufficient_material(self):
+        """Return True if neither side has sufficient material to force checkmate."""
+        pieces = []
+        for row in range(ROWS):
+            for col in range(COLS):
+                p = self.squares[row][col].piece
+                if p is not None:
+                    pieces.append((p, (row + col) % 2))
+
+        non_kings = [(p, sq_color) for p, sq_color in pieces if p.name != 'king']
+        if not non_kings:
+            return True  # K vs K
+
+        if len(non_kings) == 1:
+            only_piece, _ = non_kings[0]
+            return only_piece.name in ('bishop', 'knight')  # K+B vs K or K+N vs K
+
+        # Any pawns, rooks, or queens mean sufficient material
+        if any(p.name in ('pawn', 'rook', 'queen') for p, _ in non_kings):
+            return False
+
+        # K+B vs K+B (or multiple same-color bishops) with all bishops on same square color
+        if all(p.name == 'bishop' for p, _ in non_kings):
+            colors = {sq_color for _, sq_color in non_kings}
+            return len(colors) == 1
+
+        return False
 
     def get_king(self, color):
         """
