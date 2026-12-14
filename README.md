@@ -142,6 +142,7 @@ Chess-AI/
 │   │   ├── imgs-80px/        # 80x80 chess piece sprites
 │   │   ├── imgs-128px/       # 128x128 high-res piece sprites
 │   │   └── reticles/         # Tactical corner reticle overlays (Blue, Green, White, Red)
+│   ├── screenshots/          # Captured gameplay & draw modal screenshots
 │   └── sounds/
 │       ├── move.wav          # Piece move audio
 │       └── capture.wav       # Piece capture audio
@@ -157,6 +158,7 @@ Chess-AI/
 │   ├── main.py               # Main Pygame event loop & interactive controls
 │   ├── menu.py               # Glassmorphic setup menu modal & difficulty tiers
 │   ├── move.py               # Move data structure
+│   ├── paths.py              # Development & PyInstaller (_MEIPASS) resource path resolver
 │   ├── piece.py              # Piece class hierarchy (Pawn, Knight, Bishop, Rook, Queen, King)
 │   ├── sound.py              # Pygame audio player wrapper
 │   ├── square.py             # Board square representation

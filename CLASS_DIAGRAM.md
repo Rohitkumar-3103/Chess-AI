@@ -31,6 +31,7 @@ classDiagram
     class Main {
         +Surface screen
         +Game game
+        +ChessAI ai
         +__init__()
         +open_menu(is_initial: bool)
         +show_promotion_dialog(color: str) str
@@ -79,6 +80,14 @@ classDiagram
         +bool check
         +bool checkmate
         +bool stalemate
+        +bool draw
+        +str draw_reason
+        +bool can_claim_threefold
+        +bool can_claim_fifty_moves
+        +list position_history
+        +dict position_counts
+        +list undo_stack
+        +Rect claim_draw_rect
         +bool ai_mode
         +bool auto_mode
         +str ai_player
@@ -111,6 +120,10 @@ classDiagram
         +get_material_imbalance() int
         +format_time(seconds) str
         +next_turn()
+        +save_undo_state()
+        +undo_move() bool
+        +can_claim_draw() bool
+        +claim_draw() bool
         +set_hover(row, col)
         +select(piece, row, col)
         +deselect()
@@ -124,10 +137,11 @@ classDiagram
     class Board {
         +list squares
         +Move last_move
+        +int halfmove_clock
         +__init__()
         +_create()
         +_add_pieces(color)
-        +move(piece, move, testing)
+        +move(piece, move, testing, _is_castling_rook)
         +valid_move(piece, move) bool
         +check_promotion(piece, final, promo_name)
         +castling(initial, final) bool
@@ -137,19 +151,40 @@ classDiagram
         +is_in_check(king, move) bool
         +is_checkmate(color) bool
         +is_stalemate(color) bool
+        +is_insufficient_material() bool
     }
 
     class ChessAI {
         +int difficulty
         +Theme theme
+        +StockfishManager engine_manager
         +dict piece_values
-        +__init__(difficulty, theme)
+        +int last_nodes_searched
+        +int last_search_depth
+        +__init__(difficulty, theme, engine_manager)
         +set_difficulty(level)
         +set_theme(theme)
         +_get_stockfish_move(board, time_limit, elo) chess.Move
         +get_best_move(board, time_limit) chess.Move
-        +minimax(board, depth, alpha, beta, maximizing) float
+        +_greedy_best_move(board, legal_moves) chess.Move
+        +_score_move(board, move, pv_move) int
+        +_order_moves(board, moves, pv_move) list
+        +minimax(board, depth, alpha, beta, maximizing_player, deadline) float
         +evaluate_board(board) float
+        +close()
+    }
+
+    class StockfishManager {
+        +str executable_path
+        -SimpleEngine _engine
+        -RLock _lock
+        -object _configured_elo
+        +__init__(executable_path)
+        +is_running() bool
+        +start() bool
+        +stop(timeout)
+        +restart() bool
+        +get_best_move(board, time_limit, elo) chess.Move
     }
 
     class Square {
@@ -282,10 +317,12 @@ classDiagram
     %% Ownership & Composition Relationships
     Main *-- Game : manages
     Main *-- StartMenu : displays modal
+    Main *-- ChessAI : owns AI instance
+    Main ..> StockfishManager : shuts down on exit
     Game *-- Board : contains
     Game *-- Dragger : handles drag & drop
     Game *-- Config : manages themes & sounds
-    Game ..> ChessAI : calculates moves
+    ChessAI o-- StockfishManager : delegates UCI calls
     Board *-- "64" Square : grid (8x8)
     Square o-- Piece : holds
     Piece o-- Move : calculates
@@ -356,9 +393,11 @@ sequenceDiagram
 | :--- | :--- |
 | **`Main`** | Application entry point and primary Pygame loop manager. Orchestrates initial setup, in-game modal triggers (`M` key), pawn promotion modals, and turn dispatching. |
 | **`StartMenu`** | Modern glassmorphic setup modal dialog. Renders a dimmed board backdrop, Gaussian drop shadow, tactile card grids with checkmarks/badges, and configuration summary pills. |
-| **`Game`** | High-level match state controller. Manages turn alternations, chess clocks with increment, status bar displays, board themes, sound triggers, and win/draw evaluations. |
-| **`Board`** | Core chess rulebook engine. Manages the 8x8 matrix of `Square` objects, valid move calculations, check/checkmate detection, castling, en passant, and promotions. |
-| **`ChessAI`** | Dual-engine AI architecture. Blends Minimax search with Alpha-Beta pruning & piece-square tables (Levels 1–3) with the Stockfish 17 AVX2 UCI engine (Levels 4–6). |
+| **`Game`** | High-level match state controller. Manages turn alternations, chess clocks with increment, repetition/50-move/insufficient-material draw tracking, undo snapshots, status bar displays, board themes, sound triggers, and win/draw evaluations. |
+| **`Board`** | Core chess rulebook engine. Manages the 8x8 matrix of `Square` objects, valid move calculations, check/checkmate/stalemate/insufficient-material detection, `halfmove_clock`, castling, en passant, and promotions. |
+| **`ChessAI`** | Dual-engine AI architecture. Blends side-aware iterative-deepening Minimax with Alpha-Beta pruning, search deadlines, MVV-LVA move ordering, and positional evaluation (Levels 1–3) with Stockfish 17 UCI (Levels 4–6). |
+| **`StockfishManager`** | Thread-safe lifecycle manager (`RLock`) for the persistent Stockfish 17 UCI process. Handles startup, dynamic `UCI_Elo` configuration, crash recovery, and clean non-blocking shutdown. |
+| **`paths` (`get_resource_path`)** | Resource path resolver supporting both development mode and PyInstaller `--onefile` (`sys._MEIPASS`) frozen builds for images, sounds, and `stockfish.exe`. |
 | **`Square`** | Represents a single tile on the 8x8 grid with row, column, algebraic notation (`a1`–`h8`), and piece occupancy states. |
 | **`Piece` & Subclasses** | Polymorphic piece representations (`Pawn`, `Knight`, `Bishop`, `Rook`, `Queen`, `King`) with values, textures, and move lists. |
 | **`Move`** | Data structure representing an initial square, final square, and optional pawn promotion piece designation. |
