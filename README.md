@@ -114,7 +114,7 @@ This uses PyInstaller to bundle `assets/` and `src/stockfish.exe` into `dist/Che
 ```bash
 python -m pytest -v
 ```
-Runs the full 54-test suite (`tests/test_chess_ai.py`, `tests/test_analysis.py`, `tests/test_chess_rules.py`, `tests/test_stockfish_manager.py`, and `tests/test_draw_rules.py`).
+Runs the full 56-test suite (`tests/test_chess_ai.py`, `tests/test_analysis.py`, `tests/test_chess_rules.py`, `tests/test_stockfish_manager.py`, and `tests/test_draw_rules.py`).
 
 ---
 
@@ -125,7 +125,8 @@ Runs the full 54-test suite (`tests/test_chess_ai.py`, `tests/test_analysis.py`,
 | **`T`** | Cycle Board Themes (Emerald → Walnut → Ocean → Slate → Charcoal) |
 | **`C`** | Cycle Tactical Viewfinder Reticles (Blue → Green → White → Red) |
 | **`R`** | Reset / Restart Game |
-| **`A`** | Toggle Game Mode (Human vs AI → Auto-Play AI vs AI → PvP) |
+| **`A`** | Toggle Game Mode (Human vs AI → Auto-Play AI vs AI → PvP with auto-flip) |
+| **`F`** | Flip Board Orientation (White / Black at bottom) |
 | **`M`** | Open Glassmorphic Setup Menu |
 | **`H`** | Toggle Best-Move Hint Arrow |
 | **`U` / `Ctrl+Z`** | Undo Last Move (preserves draw history & re-analyzes) |
@@ -168,7 +169,7 @@ Chess-AI/
 │   ├── stockfish.exe         # Stockfish 17 AVX2 engine binary
 │   ├── stockfish_manager.py  # Thread-safe persistent Stockfish UCI lifecycle manager
 │   └── theme.py              # Board theme color definitions
-├── tests/                    # Automated pytest suite (54 tests: AI, analysis, rules, draws, Stockfish)
+├── tests/                    # Automated pytest suite (56 tests: AI, analysis, rules, draws, Stockfish)
 ├── build_exe.bat             # Windows PyInstaller packaging script
 ├── CLASS_DIAGRAM.md          # Architecture & UML class specifications
 ├── Chess-AI UML Class Diagram.png # Comprehensive UML diagram with Legend

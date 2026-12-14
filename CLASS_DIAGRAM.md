@@ -97,6 +97,8 @@ classDiagram
         +int eval_mate
         +Move hint_move
         +bool ai_thinking
+        +bool flipped
+        +bool auto_flip_pvp
         +Rect claim_draw_rect
         +bool ai_mode
         +bool auto_mode
@@ -123,6 +125,11 @@ classDiagram
         +show_last_move(surface)
         +show_check(surface)
         +show_hover(surface)
+        +display_row(row) int
+        +display_col(col) int
+        +board_row(disp_row) int
+        +board_col(disp_col) int
+        +flip_board()
         +show_eval_bar(surface)
         +show_hint(surface)
         +show_status_bar(surface)
@@ -278,7 +285,7 @@ classDiagram
         +__init__()
         +update_blit(surface)
         +update_mouse(pos)
-        +save_initial(pos)
+        +save_initial(pos, flipped)
         +drag_piece(piece)
         +undrag_piece()
     }
