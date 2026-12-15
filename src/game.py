@@ -479,17 +479,25 @@ class Game:
                 surface.blit(hl_surf, (self.display_col(pos.col) * SQSIZE, self.display_row(pos.row) * SQSIZE))
 
     def show_check(self, surface):
-        """Draws a crimson radial alert around the king when in check."""
-        if self.check and not self.game_over:
+        """Draws a vivid crimson radial alert around the king when in check or checkmate."""
+        if (self.check and not self.game_over) or self.checkmate:
             king = self.board.get_king(self.next_player)
             if king:
                 for r in range(ROWS):
                     for c in range(COLS):
                         if self.board.squares[r][c].piece == king:
                             check_surf = pygame.Surface((SQSIZE, SQSIZE), pygame.SRCALPHA)
+                            # Subtle full-square danger tint so it reads clearly on dark themes
+                            square_alpha = 110 if self.checkmate else 70
+                            check_surf.fill((220, 30, 30, square_alpha))
                             center = (SQSIZE // 2, SQSIZE // 2)
-                            for rad, alpha in [(42, 35), (34, 65), (26, 110), (18, 170)]:
-                                pygame.draw.circle(check_surf, (225, 45, 45, alpha), center, rad)
+                            layers = (
+                                [(44, 70), (35, 115), (27, 165), (19, 215)]
+                                if self.checkmate
+                                else [(42, 55), (34, 95), (26, 145), (18, 195)]
+                            )
+                            for rad, alpha in layers:
+                                pygame.draw.circle(check_surf, (255, 45, 45, alpha), center, rad)
                             surface.blit(check_surf, (self.display_col(c) * SQSIZE, self.display_row(r) * SQSIZE))
                             return
 
